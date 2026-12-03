@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Census Block Group Lookup: New England and NY</title>
+<style>
+  html, body { margin: 0; height: 100%; font-family: Arial, sans-serif; }
+  #controls { padding: 8px; background: #f5f5f5; border-bottom: 1px solid #ccc;
+              display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  #search { width: 320px; padding: 6px; font-size: 15px; }
+  #result { font-size: 16px; font-weight: bold; min-width: 260px; }
+  #copyBtn { padding: 6px 12px; font-size: 15px; }
+  #copied { color: #2a7a2a; }
+  #map { height: calc(100% - 60px); width: 100%; }
+</style>
+</head>
+<body>
+
+<div id="controls">
+  <input id="search" type="text" placeholder="Search a place or address">
+  <span id="result">Search for a place or click the map.</span>
+  <button id="copyBtn" disabled>Copy GEOID</button>
+  <span id="copied"></span>
+</div>
+
+<div id="map"></div>
+
+<script src="https://cdn.jsdelivr.net/npm/@turf/turf@7/turf.min.js"></script>
+
+<script>
+const STATES = ['CT', 'MA', 'ME', 'NH', 'NY', 'RI', 'VT'];
+let bgFeatures = [];
+let map, marker, autocomplete;
+let currentGeoid = null;
+
+// Load all state boundary files when the page opens
+const bgLoaded = Promise.all(
+  STATES.map(s => fetch('bg_' + s + '.geojson').then(r => r.json()))
+).then(collections => {
+  collections.forEach(fc => {
+    fc.features.forEach(f => {
+      f.bbox = turf.bbox(f);
+      bgFeatures.push(f);
+    });
+  });
+});
+
+// Return the properties (GEOID, STATE) of the block group containing the point
+function findBlockGroup(lat, lon) {
+  const pt = turf.point([lon, lat]);
+  for (const f of bgFeatures) {
+    const b = f.bbox;
+    if (lon < b[0] || lon > b[2] || lat < b[1] || lat > b[3]) continue;
+    if (turf.booleanPointInPolygon(pt, f)) return f.properties;
+  }
+  return null;
+}
+
+function setStatus(text) {
+  document.getElementById('result').textContent = text;
+  document.getElementById('copied').textContent = '';
+}
+
+async function setPoint(lat, lon) {
+  setStatus('Looking up...');
+  await bgLoaded;
+
+  if (marker) marker.setMap(null);
+  marker = new google.maps.Marker({ position: { lat: lat, lng: lon }, map: map });
+
+  const props = findBlockGroup(lat, lon);
+  if (!props) {
+    currentGeoid = null;
+    document.getElementById('copyBtn').disabled = true;
+    setStatus('Outside coverage area (CT, MA, ME, NH, NY, RI, VT only)');
+    return;
+  }
+
+  currentGeoid = props.GEOID;
+  document.getElementById('copyBtn').disabled = false;
+  setStatus(props.GEOID + '  (' + props.STATE + ')');
+}
+
+function copyGeoid() {
+  if (!currentGeoid) return;
+  navigator.clipboard.writeText(currentGeoid).then(() => {
+    document.getElementById('copied').textContent = 'Copied!';
+  }).catch(() => {
+    document.getElementById('copied').textContent =
+      'Copy failed. Select the number and copy it manually.';
+  });
+}
+
+// Called automatically by Google Maps once it loads
+function initMap() {
+  map = new google.maps.Map(document.getElementById('map'), {
+    center: { lat: 41.7, lng: -71.6 },
+    zoom: 9,
+    mapTypeId: 'roadmap',
+    streetViewControl: false,
+    mapTypeControl: false
+  });
+
+  map.addListener('click', e => setPoint(e.latLng.lat(), e.latLng.lng()));
+
+  autocomplete = new google.maps.places.Autocomplete(
+    document.getElementById('search'),
+    { componentRestrictions: { country: 'us' }, fields: ['geometry', 'name'] }
+  );
+  autocomplete.addListener('place_changed', () => {
+    const p = autocomplete.getPlace();
+    if (!p.geometry || !p.geometry.location) {
+      setStatus('Place not found. Try another name or click the map.');
+      return;
+    }
+    map.panTo(p.geometry.location);
+    map.setZoom(16);
+    setPoint(p.geometry.location.lat(), p.geometry.location.lng());
+  });
+
+  document.getElementById('copyBtn').addEventListener('click', copyGeoid);
+}
+</script>
+
+<script async defer
+  src="https://maps.googleapis.com/maps/api/js?key=AIzaSyAjVlPzwS7A2bwUnH1cNkhJ0oTCQZLWBc4&libraries=places&callback=initMap">
+</script>
+
+</body>
+</html>
