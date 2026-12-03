@@ -7,7 +7,8 @@
   html, body { margin: 0; height: 100%; font-family: Arial, sans-serif; }
   #controls { padding: 8px; background: #f5f5f5; border-bottom: 1px solid #ccc;
               display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
-  #search { width: 320px; padding: 6px; font-size: 15px; }
+  #search-box { width: 340px; }
+  #search-box gmp-place-autocomplete { width: 100%; }
   #result { font-size: 16px; font-weight: bold; min-width: 260px; }
   #copyBtn { padding: 6px 12px; font-size: 15px; }
   #copied { color: #2a7a2a; }
@@ -17,7 +18,7 @@
 <body>
 
 <div id="controls">
-  <input id="search" type="text" placeholder="Search a place or address">
+  <div id="search-box"></div>
   <span id="result">Search for a place or click the map.</span>
   <button id="copyBtn" disabled>Copy GEOID</button>
   <span id="copied"></span>
@@ -30,7 +31,7 @@
 <script>
 const STATES = ['CT', 'MA', 'ME', 'NH', 'NY', 'RI', 'VT'];
 let bgFeatures = [];
-let map, marker, autocomplete;
+let map, marker;
 let currentGeoid = null;
 
 // Load all state boundary files when the page opens
@@ -103,19 +104,26 @@ function initMap() {
 
   map.addListener('click', e => setPoint(e.latLng.lat(), e.latLng.lng()));
 
-  autocomplete = new google.maps.places.Autocomplete(
-    document.getElementById('search'),
-    { componentRestrictions: { country: 'us' }, fields: ['geometry', 'name'] }
-  );
-  autocomplete.addListener('place_changed', () => {
-    const p = autocomplete.getPlace();
-    if (!p.geometry || !p.geometry.location) {
-      setStatus('Place not found. Try another name or click the map.');
-      return;
+  // Newer search box (Places API New)
+  const pac = new google.maps.places.PlaceAutocompleteElement({
+    includedRegionCodes: ['us']
+  });
+  document.getElementById('search-box').appendChild(pac);
+
+  pac.addEventListener('gmp-select', async (e) => {
+    try {
+      const place = e.placePrediction.toPlace();
+      await place.fetchFields({ fields: ['location'] });
+      if (!place.location) {
+        setStatus('Place not found. Try another name or click the map.');
+        return;
+      }
+      map.panTo(place.location);
+      map.setZoom(16);
+      setPoint(place.location.lat(), place.location.lng());
+    } catch (err) {
+      setStatus('Place lookup failed. Try another name or click the map.');
     }
-    map.panTo(p.geometry.location);
-    map.setZoom(16);
-    setPoint(p.geometry.location.lat(), p.geometry.location.lng());
   });
 
   document.getElementById('copyBtn').addEventListener('click', copyGeoid);
@@ -123,7 +131,7 @@ function initMap() {
 </script>
 
 <script async defer
-  src="https://maps.googleapis.com/maps/api/js?key=AIzaSyAjVlPzwS7A2bwUnH1cNkhJ0oTCQZLWBc4&libraries=places&callback=initMap">
+  src="https://maps.googleapis.com/maps/api/js?key=AIzaSyAjVlPzwS7A2bwUnH1cNkhJ0oTCQZLWBc4&libraries=places&loading=async&callback=initMap">
 </script>
 
 </body>
