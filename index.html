@@ -49,6 +49,8 @@ const STATES = ['CT', 'MA', 'ME', 'NH', 'NY', 'RI', 'VT'];
 let bgFeatures = [];
 let map, marker, pac;
 let currentGeoid = null;
+let highlight = [];
+let lastFeature = null;
 
 // Load all state boundary files when the page opens
 const bgLoaded = Promise.all(
@@ -68,9 +70,34 @@ function findBlockGroup(lat, lon) {
   for (const f of bgFeatures) {
     const b = f.bbox;
     if (lon < b[0] || lon > b[2] || lat < b[1] || lat > b[3]) continue;
-    if (turf.booleanPointInPolygon(pt, f)) return f.properties;
+    if (turf.booleanPointInPolygon(pt, f)) { lastFeature = f; return f.properties; }
   }
   return null;
+}
+
+// Draw an outline around the selected block group
+function highlightBlockGroup(feature) {
+  clearHighlight();
+  if (!feature) return;
+  const g = feature.geometry;
+  const polys = g.type === 'Polygon' ? [g.coordinates] : g.coordinates;
+  polys.forEach(rings => {
+    const paths = rings.map(ring => ring.map(([lng, lat]) => ({ lat: lat, lng: lng })));
+    highlight.push(new google.maps.Polygon({
+      paths: paths,
+      strokeColor: '#1a73e8',
+      strokeWeight: 3,
+      fillColor: '#1a73e8',
+      fillOpacity: 0.15,
+      map: map
+    }));
+  });
+}
+
+// Remove the outline
+function clearHighlight() {
+  highlight.forEach(p => p.setMap(null));
+  highlight = [];
 }
 
 function setStatus(text) {
@@ -106,6 +133,7 @@ async function setPoint(lat, lon) {
   await bgLoaded;
 
   if (marker) marker.setMap(null);
+  clearHighlight();
   marker = new google.maps.Marker({ position: { lat: lat, lng: lon }, map: map });
 
   const props = findBlockGroup(lat, lon);
@@ -119,6 +147,7 @@ async function setPoint(lat, lon) {
   currentGeoid = props.GEOID;
   document.getElementById('copyBtn').disabled = false;
   setStatus(props.GEOID + '  (' + props.STATE + ')');
+  highlightBlockGroup(lastFeature);
 }
 
 // Read the coordinate box and go to that point
@@ -173,7 +202,7 @@ function initMap() {
   document.getElementById('search-box').appendChild(pac);
 
   pac.addEventListener('gmp-select', async (e) => {
-    // NEW: a place was chosen, so clear the coordinate box
+    // A place was chosen, so clear the coordinate box
     clearCoordBox();
     try {
       const place = e.placePrediction.toPlace();
