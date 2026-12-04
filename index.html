@@ -5,25 +5,39 @@
 <title>Census Block Group Lookup: New England and NY</title>
 <style>
   html, body { margin: 0; height: 100%; font-family: Arial, sans-serif; }
-  #controls { padding: 8px; background: #f5f5f5; border-bottom: 1px solid #ccc;
-              display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
-  #coordInput { width: 300px; padding: 6px; font-size: 15px; }
+  body { display: flex; flex-direction: column; }
+  #intro { padding: 10px 12px 6px 12px; background: #fff; }
+  #intro h1 { margin: 0 0 4px 0; font-size: 20px; }
+  #intro p { margin: 0; font-size: 14px; color: #444; line-height: 1.4; }
+  #controls { padding: 8px 12px; background: #f5f5f5; border-top: 1px solid #ccc;
+              border-bottom: 1px solid #ccc; display: flex; gap: 10px;
+              align-items: center; flex-wrap: wrap; }
+  #search-box { width: 300px; }
+  #search-box gmp-place-autocomplete { width: 100%; }
+  #coordInput { width: 240px; padding: 6px; font-size: 15px; }
   #lookupBtn, #copyBtn { padding: 6px 12px; font-size: 15px; }
-  #result { font-size: 16px; font-weight: bold; min-width: 280px; }
+  #result { font-size: 16px; font-weight: bold; min-width: 260px; }
   #copied { color: #2a7a2a; }
-  #help { width: 100%; font-size: 13px; color: #555; }
-  #map { height: calc(100% - 90px); width: 100%; }
+  #map { flex: 1; width: 100%; min-height: 300px; }
 </style>
 </head>
 <body>
 
+<div id="intro">
+  <h1>Census Block Group Lookup: New England and New York</h1>
+  <p>Use this tool to find the census block group (GEOID) for a location.
+     Search for a place or address in the box on the left, or paste a latitude and longitude
+     into the box on the right. You can also click anywhere on the map.
+     When you have the location you need, click <strong>Copy GEOID</strong> to copy the code to your clipboard.</p>
+</div>
+
 <div id="controls">
-  <input id="coordInput" type="text" placeholder="Paste coordinates, e.g. 41.8240, -71.4128">
+  <div id="search-box"></div>
+  <input id="coordInput" type="text" placeholder="Paste lat, lon (e.g. 41.8240, -71.4128)">
   <button id="lookupBtn">Look up</button>
-  <span id="result">Paste coordinates or click the map.</span>
+  <span id="result">Search a place, paste coordinates, or click the map.</span>
   <button id="copyBtn" disabled>Copy GEOID</button>
   <span id="copied"></span>
-  <div id="help">In Google Maps, right-click a location and click the coordinates to copy them. Paste them above and press Enter.</div>
 </div>
 
 <div id="map"></div>
@@ -33,7 +47,7 @@
 <script>
 const STATES = ['CT', 'MA', 'ME', 'NH', 'NY', 'RI', 'VT'];
 let bgFeatures = [];
-let map, marker;
+let map, marker, pac;
 let currentGeoid = null;
 
 // Load all state boundary files when the page opens
@@ -74,6 +88,19 @@ function parseCoords(text) {
   return { lat: lat, lon: lon };
 }
 
+// Empty the place search box so it shows its placeholder again
+function clearSearch() {
+  if (!pac) return;
+  pac.value = '';
+  const inner = pac.shadowRoot && pac.shadowRoot.querySelector('input');
+  if (inner) inner.value = '';
+}
+
+// Empty the coordinate box so it shows its placeholder again
+function clearCoordBox() {
+  document.getElementById('coordInput').value = '';
+}
+
 async function setPoint(lat, lon) {
   setStatus('Looking up...');
   await bgLoaded;
@@ -94,15 +121,16 @@ async function setPoint(lat, lon) {
   setStatus(props.GEOID + '  (' + props.STATE + ')');
 }
 
-function lookupFromInput() {
-  const text = document.getElementById('coordInput').value;
-  const c = parseCoords(text);
+// Read the coordinate box and go to that point
+function lookupFromCoordBox() {
+  const c = parseCoords(document.getElementById('coordInput').value);
   if (!c) {
     currentGeoid = null;
     document.getElementById('copyBtn').disabled = true;
-    setStatus('Could not read that. Use the format: latitude, longitude (e.g. 41.8240, -71.4128)');
+    setStatus('Could not read that. Use the format: latitude, longitude');
     return;
   }
+  clearSearch();
   map.panTo({ lat: c.lat, lng: c.lon });
   if (map.getZoom() < 14) map.setZoom(14);
   setPoint(c.lat, c.lon);
@@ -128,18 +156,46 @@ function initMap() {
     mapTypeControl: false
   });
 
-  // Clicking the map fills the box with the coordinates and looks them up
+  // Clicking the map fills the coordinate box, clears the search box, and looks up the point
   map.addListener('click', e => {
     const lat = e.latLng.lat();
     const lon = e.latLng.lng();
     document.getElementById('coordInput').value = lat.toFixed(6) + ', ' + lon.toFixed(6);
+    clearSearch();
     setPoint(lat, lon);
   });
 
-  document.getElementById('lookupBtn').addEventListener('click', lookupFromInput);
-  document.getElementById('coordInput').addEventListener('keydown', e => {
-    if (e.key === 'Enter') lookupFromInput();
+  // Place search box with placeholder text
+  pac = new google.maps.places.PlaceAutocompleteElement({
+    includedRegionCodes: ['us']
   });
+  pac.setAttribute('placeholder', 'Search for location');
+  document.getElementById('search-box').appendChild(pac);
+
+  pac.addEventListener('gmp-select', async (e) => {
+    // NEW: a place was chosen, so clear the coordinate box
+    clearCoordBox();
+    try {
+      const place = e.placePrediction.toPlace();
+      await place.fetchFields({ fields: ['location'] });
+      if (!place.location) {
+        setStatus('Place not found. Try another name or click the map.');
+        return;
+      }
+      map.panTo(place.location);
+      map.setZoom(16);
+      setPoint(place.location.lat(), place.location.lng());
+    } catch (err) {
+      setStatus('Place lookup failed. Try another name or click the map.');
+    }
+  });
+
+  // Coordinate box: Look up button and Enter key
+  document.getElementById('lookupBtn').addEventListener('click', lookupFromCoordBox);
+  document.getElementById('coordInput').addEventListener('keydown', e => {
+    if (e.key === 'Enter') lookupFromCoordBox();
+  });
+
   document.getElementById('copyBtn').addEventListener('click', copyGeoid);
 }
 </script>
